@@ -1,0 +1,71 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
+
+      - name: Build debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ypso-key-extractor-debug.apk
+          sha256sum ypso-key-extractor-debug.apk | tee ypso-key-extractor-debug.apk.sha256
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ypso-key-extractor-debug-apk
+          path: |
+            ypso-key-extractor-debug.apk
+            ypso-key-extractor-debug.apk.sha256
+          if-no-files-found: error
+
+      - name: Publish rolling prerelease (main)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: Latest debug APK (main)
+          prerelease: true
+          body: |
+            Automatic debug build from `main` (commit ${{ github.sha }}).
+
+            Direct download: https://github.com/viktoschi/ypso-keys-android/releases/download/apk-latest/ypso-key-extractor-debug.apk
+          files: |
+            ypso-key-extractor-debug.apk
+            ypso-key-extractor-debug.apk.sha256
+
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            ypso-key-extractor-debug.apk
+            ypso-key-extractor-debug.apk.sha256

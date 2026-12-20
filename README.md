@@ -33,6 +33,18 @@ APK: `app\build\outputs\apk\debug\app-debug.apk` (about 27 MB).
 
 Install by copying the APK to the phone or with `adb install -r app-debug.apk`.
 
+## Download APK
+
+GitHub Actions builds the debug APK on every push (see `.github/workflows/build-apk.yml`):
+
+- **Direct download (latest `main` build):**
+  https://github.com/viktoschi/ypso-keys-android/releases/download/apk-latest/ypso-key-extractor-debug.apk
+  (checksum: `ypso-key-extractor-debug.apk.sha256` in the same release)
+- All releases: https://github.com/viktoschi/ypso-keys-android/releases
+- Each workflow run also has the APK as a build artifact under the repository's **Actions** tab.
+
+Pushing a tag like `v1.0` publishes a regular release with the APK attached.
+
 ## Usage
 
 1. On the **rooted source phone** with the genuine mylife App (pump connected there, valid

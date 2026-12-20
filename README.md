@@ -1,87 +1,88 @@
 # Ypso Key Extractor (Android)
 
-Unabhängige Android-Portierung von **[Baz00k/ypso-keys](https://github.com/Baz00k/ypso-keys)**:  
-Originalprojekt: https://github.com/Baz00k/ypso-keys (Apache-2.0) – dort liegen CLI, Doku und Tests der Extraktion.
+Independent Android port of **[Baz00k/ypso-keys](https://github.com/Baz00k/ypso-keys)**.  
+Original project: https://github.com/Baz00k/ypso-keys (Apache-2.0) – the CLI, documentation and
+tests of the extraction live there.
 
-Liest den YpsoPump-Session-Schlüssel aus der **mylife App** auf einem **gerooteten** Android-Telefon
-und speichert ihn als Session-Datei (`.session.json`, Schema v1) für **AAPS+** (`Import key` →
-`Open session file`), damit kein Linux-PC/ADB nötig ist.
+Reads the YpsoPump session key from the **mylife App** on a **rooted** Android phone and saves it
+as a session file (`.session.json`, schema v1) for **AAPS+** (`Import key` → `Open session file`),
+so no Linux PC or ADB is needed.
 
-- **Extraktion offline, Key Exchange nicht:** Die Extraktion selbst braucht kein Internet – die App
-  hat keine `INTERNET`-Berechtigung, keinen Server und kein Netzwerk. **Der Key Exchange davor
-  braucht aber Internet:** Die echte mylife App handelt den Schlüssel mit der Pumpe und dem
-  Vendor-Backend (ProRegia) aus. Ohne gültige mylife-Session gibt es nichts zu extrahieren; für
-  einen neuen Schlüssel muss die mylife App mit Internet einen neuen Key Exchange mit der Pumpe
-  machen – erst danach wieder extrahieren.
-- **Root nötig** (Magisk/KernelSU) auf dem Quelltelefon mit der mylife App; das AAPS-Telefon
-  braucht kein Root.
-- Getestete Kombination laut ypso-keys: mylife App 2.6.1.001, Android 15, Frida 17.17.0.
-  Andere/myLife-Versionen sind ungetestet. CamAPS wird nicht unterstützt.
-- Enthält `frida-inject` 17.17.0 (android-arm64) und `agent.js` aus ypso-keys.
+- **Extraction is offline, key exchange is not:** The extraction itself needs no internet – the app
+  has no `INTERNET` permission, no server and no network. **The key exchange before it does need
+  internet:** the genuine mylife App negotiates the key with the pump and the vendor backend
+  (ProRegia). Without a valid mylife session there is nothing to extract; to get a new key, the
+  mylife App must perform a new key exchange with the pump (with internet) – only then extract
+  again.
+- **Root required** (Magisk/KernelSU) on the source phone with the mylife App; the AAPS phone does
+  not need root.
+- Combination tested by ypso-keys: mylife App 2.6.1.001, Android 15, Frida 17.17.0. Other
+  mylife versions are untested. CamAPS is not supported.
+- Bundles `frida-inject` 17.17.0 (android-arm64) and `agent.js` from ypso-keys.
 
-## Bauen
+## Build
 
-Voraussetzungen: JDK 21, Android SDK (Platform 35), Gradle Wrapper ist enthalten.
+Requirements: JDK 21, Android SDK (platform 35); the Gradle wrapper is included.
 
 ```bat
 set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
 gradlew.bat assembleDebug
 ```
 
-APK: `app\build\outputs\apk\debug\app-debug.apk` (ca. 27 MB).
+APK: `app\build\outputs\apk\debug\app-debug.apk` (about 27 MB).
 
-Installieren z. B. per Datei aufs Telefon kopieren oder `adb install -r app-debug.apk`.
+Install by copying the APK to the phone or with `adb install -r app-debug.apk`.
 
-## Bedienung
+## Usage
 
-1. Auf dem **gerooteten Quelltelefon** mit der echten mylife App (Pumpe dort verbunden,
-   gültiger `sharedKey` vorhanden) die App starten.
-2. Root-Anfrage von Magisk/KernelSU bestätigen.
-3. **Schlüssel auslesen** tippen. Ablauf:
-   - prüft Root, mylife App, Daten;
-   - kopiert `frida-inject` + erzeugtes Skript nach `/data/local/tmp/ypso-keys`;
-   - stoppt mylife, schaltet Bluetooth kurz aus (wie ypso-keys es verlangt);
-   - startet mylife angehalten unter Frida, liest `sharedKey`, `sharedKeyDate`,
-     `rebootCounter` und die Pumpe aus der mylife-Datenbank;
-   - prüft, dass die mylife-Preferences unverändert sind;
-   - stoppt mylife, schaltet Bluetooth wieder ein, räumt auf.
-4. Ergebnis: `Downloads/YpsoKeys/ypso-session-<serial>-<datum>.session.json`.
-   Anzeige von Seriennummer, MAC, Datum, Fingerabdruck – **nie** der Schlüssel.
-5. In AAPS+ (YpsoPump-Seite) **Import key → Open session file** wählen und die Datei aus
-   `Downloads/YpsoKeys` auswählen. Danach die Datei löschen – sie enthält den Schlüssel
-   im Klartext. AAPS speichert ihn geschützt; die Quelldatei löscht AAPS nicht.
+1. On the **rooted source phone** with the genuine mylife App (pump connected there, valid
+   `sharedKey` present), start the app.
+2. Grant the root request from Magisk/KernelSU.
+3. Tap **Schlüssel auslesen** ("Extract key"). What happens:
+   - checks root, mylife App and data;
+   - copies `frida-inject` + the generated script to `/data/local/tmp/ypso-keys`;
+   - stops mylife, briefly turns Bluetooth off (as required by ypso-keys);
+   - starts mylife paused under Frida and reads `sharedKey`, `sharedKeyDate`, `rebootCounter` and
+     the pump record from the mylife database;
+   - verifies that the mylife preferences are unchanged;
+   - stops mylife, turns Bluetooth back on and cleans up.
+4. Result: `Downloads/YpsoKeys/ypso-session-<serial>-<date>.session.json`. The app shows serial
+   number, MAC, dates and fingerprint – **never** the key itself.
+5. In AAPS+ (YpsoPump screen) choose **Import key → Open session file** and select the file from
+   `Downloads/YpsoKeys`. Then delete the file – it contains the key in plain text. AAPS stores the
+   key protected; it does not delete the source file.
 
-Wenn die App während der Extraktion beendet wird, räumt sie beim nächsten Start auf
-(Frida-Prozess beenden, mylife stoppen, Bluetooth wiederherstellen).
+If the app is terminated during extraction, it cleans up on the next start (kills the Frida
+process, stops mylife, restores Bluetooth).
 
-## Grenzen / Sicherheit
+## Limits / Security
 
-- Der Schlüssel gilt laut ypso-keys max. 28 Tage (App-Regel der Vendor-App; die Pumpe selbst
-  prüft das Alter nach Research nicht). Erneutes Extrahieren erneuert denselben Schlüssel nicht:
-  Nach Ablauf oder Ablehnung braucht die mylife App (mit Internet) einen neuen Key Exchange mit
-  der Pumpe; den neuen Schlüssel dann extrahieren.
-- Nur ein Controller gleichzeitig; ein Key Exchange einer anderen App macht den alten Schlüssel
-  ungültig.
-- Die Session-Datei ist ein Geheimnis (voller Pumpenzugriff). Nicht teilen, nicht in Cloud/ Git.
-- Die App ist ein lokales Werkzeug, kein Medizinprodukt; Nutzung auf eigenes Risiko.
-- „Teilen“-Button in der App verschickt die Datei nur an ein lokal gewähltes Ziel (Share-Sheet),
-  die App selbst hat kein Netzwerk.
+- According to ypso-keys the key is valid for at most 28 days (a rule of the vendor app; according
+  to research the pump itself does not check the key's age). Extracting again does not renew the
+  same key: after expiry or rejection, the mylife App (with internet) needs a new key exchange with
+  the pump; then extract the new key.
+- Only one controller at a time; a key exchange performed by another app invalidates the old key.
+- The session file is a secret (full pump access). Do not share it, do not put it in the cloud or
+  in Git.
+- This app is a local tool, not a medical device; use at your own risk.
+- The app's share button only hands the file to a locally chosen target via the Android share
+  sheet; the app itself has no network access.
 
-## Aufbau
+## Layout
 
 ```
 app/src/main/kotlin/de/viktoschi/ypsoextract/
-  MainActivity.kt   Oberfläche, Status, Ergebnis, Teilen
-  Extractor.kt      Root-Shell, Lifecycle, Frida-Aufruf, Schema v1, MediaStore
+  MainActivity.kt   UI, status, result, sharing
+  Extractor.kt      root shell, lifecycle, Frida invocation, schema v1, MediaStore
 app/src/main/assets/
-  frida-inject      Frida 17.17.0 frida-inject (android-arm64), unkomprimiert
-  agent.js          unverändertes ypso-keys agent.js
+  frida-inject      Frida 17.17.0 frida-inject (android-arm64), uncompressed
+  agent.js          unmodified ypso-keys agent.js
 third_party/ypso-keys/  LICENSE, THIRD_PARTY_NOTICES.md, licenses/
 ```
 
-## Herkunft / Lizenzen
+## Origin / Licences
 
-- Extraktionslogik und `agent.js`: [Baz00k/ypso-keys](https://github.com/Baz00k/ypso-keys),
-  Apache-2.0 (siehe `third_party/ypso-keys/`).
-- `frida-inject` 17.17.0: [Frida](https://frida.re), siehe `third_party/ypso-keys/licenses/frida-COPYING`.
-- Diese App: Kotlin, ohne AndroidX/Compose-Abhängigkeiten, nur Android-Framework.
+- Extraction logic and `agent.js`: [Baz00k/ypso-keys](https://github.com/Baz00k/ypso-keys),
+  Apache-2.0 (see `third_party/ypso-keys/`).
+- `frida-inject` 17.17.0: [Frida](https://frida.re), see `third_party/ypso-keys/licenses/frida-COPYING`.
+- This app: Kotlin, no AndroidX/Compose dependencies, Android framework only.

@@ -86,8 +86,8 @@ class MainActivity : Activity() {
 
         val intro = TextView(this).apply {
             text = "Liest den YpsoPump-Session-Schlüssel aus der mylife App auf diesem gerooteten Telefon " +
-                "und speichert ihn als Session-Datei für AAPS+. Die App arbeitet vollständig offline " +
-                "(keine Internet-Berechtigung)."
+                "und speichert ihn als Session-Datei für AAPS+. Die Extraktion arbeitet offline " +
+                "(keine Internet-Berechtigung); der Key Exchange in mylife davor braucht Internet."
             textSize = 14f
             setTextColor(muted)
             setPadding(0, dp(6), 0, dp(12))

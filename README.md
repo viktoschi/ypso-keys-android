@@ -7,7 +7,12 @@ Liest den YpsoPump-Session-Schlüssel aus der **mylife App** auf einem **geroote
 und speichert ihn als Session-Datei (`.session.json`, Schema v1) für **AAPS+** (`Import key` →
 `Open session file`), damit kein Linux-PC/ADB nötig ist.
 
-- **Voll offline:** Die App hat keine `INTERNET`-Berechtigung. Kein Server, kein Netzwerk.
+- **Extraktion offline, Key Exchange nicht:** Die Extraktion selbst braucht kein Internet – die App
+  hat keine `INTERNET`-Berechtigung, keinen Server und kein Netzwerk. **Der Key Exchange davor
+  braucht aber Internet:** Die echte mylife App handelt den Schlüssel mit der Pumpe und dem
+  Vendor-Backend (ProRegia) aus. Ohne gültige mylife-Session gibt es nichts zu extrahieren; für
+  einen neuen Schlüssel muss die mylife App mit Internet einen neuen Key Exchange mit der Pumpe
+  machen – erst danach wieder extrahieren.
 - **Root nötig** (Magisk/KernelSU) auf dem Quelltelefon mit der mylife App; das AAPS-Telefon
   braucht kein Root.
 - Getestete Kombination laut ypso-keys: mylife App 2.6.1.001, Android 15, Frida 17.17.0.
@@ -52,7 +57,9 @@ Wenn die App während der Extraktion beendet wird, räumt sie beim nächsten Sta
 ## Grenzen / Sicherheit
 
 - Der Schlüssel gilt laut ypso-keys max. 28 Tage (App-Regel der Vendor-App; die Pumpe selbst
-  prüft das Alter nach Research nicht). Danach neu extrahieren.
+  prüft das Alter nach Research nicht). Erneutes Extrahieren erneuert denselben Schlüssel nicht:
+  Nach Ablauf oder Ablehnung braucht die mylife App (mit Internet) einen neuen Key Exchange mit
+  der Pumpe; den neuen Schlüssel dann extrahieren.
 - Nur ein Controller gleichzeitig; ein Key Exchange einer anderen App macht den alten Schlüssel
   ungültig.
 - Die Session-Datei ist ein Geheimnis (voller Pumpenzugriff). Nicht teilen, nicht in Cloud/ Git.

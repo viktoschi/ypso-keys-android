@@ -22,13 +22,7 @@ import java.util.concurrent.TimeUnit
 
 class ExtractionException(message: String) : Exception(message)
 
-enum class Source(val label: String) {
-    MYLIFE("mylife"),
-    CAMAPS("CamAPS FX")
-}
-
 data class ExtractionResult(
-    val source: Source,
     val serial: String,
     val mac: String,
     val createdAt: String,
@@ -46,8 +40,6 @@ data class Precheck(
     val abiOk: Boolean,
     val rootOk: Boolean,
     val rootDetail: String,
-    val mylifeInstalled: Boolean,
-    val mylifeVersion: String?,
     val camapsInstalled: Boolean,
     val camapsPackage: String?,
     val camapsVersion: String?,
@@ -101,12 +93,6 @@ object SuShell {
 
 object KeyExtractor {
 
-    const val PKG = "net.sinovo.mylife.app"
-    const val PREFS_NAME = "net.sinovo.mylife.app.microsoft.maui.essentials.preferences"
-    const val PREFS_REL = "shared_prefs/$PREFS_NAME.xml"
-    const val DB_REL = "files/mylifeHealthData.db"
-    const val DB_QUERY =
-        "SELECT d.SerialNumber, m.UUID FROM \"PATIENT.DEVICE\" d JOIN DEVICE_NAME_MAPPING m ON m.DeviceId=d.DeviceId WHERE d.Active=1 AND m.Name LIKE 'YpsoPump_%'"
     const val CAMAPS_PREFIX = "com.camdiab.fx_alert"
     const val CAMAPS_ALIAS = "_androidx_security_master_key_"
     const val FRIDA_VERSION = "17.17.0"
@@ -114,10 +100,10 @@ object KeyExtractor {
     const val KEY_PENDING = "pending_bt_was_on"
     const val KEY_PENDING_PKG = "pending_pkg"
     const val TMP_DIR = "/data/local/tmp/ypso-keys"
-    const val TESTED_MYLIFE = "2.6.1.001"
     const val TESTED_CAMAPS = "1.4(192)/(193)/(195)"
 
     private const val EOF = "\u0000__EOF__"
+    private const val LABEL = "CamAPS FX"
 
     private data class PkgDetails(val version: String?, val dataDir: String?)
 
@@ -129,9 +115,7 @@ object KeyExtractor {
     )
 
     private data class Prepared(
-        val source: Source,
         val pkg: String,
-        val label: String,
         val version: String,
         val prefsFiles: List<String>,
         val runJs: String
@@ -165,33 +149,15 @@ object KeyExtractor {
             id.output.isBlank() -> "kein su"
             else -> id.output.trim().take(100)
         }
-        var installed = false
-        var version: String? = null
-        try {
-            val info = ctx.packageManager.getPackageInfo(PKG, 0)
-            installed = true
-            version = info.versionName
-        } catch (_: Exception) {
-        }
-        if (!installed) {
-            val r = SuShell.run("pm path --user 0 $PKG", 10_000)
-            if (r.output.contains("package:")) {
-                installed = true
-                version = SuShell.out("dumpsys package $PKG | grep -m1 versionName=")
-                    .substringAfter("versionName=").trim().ifEmpty { null }
-            }
-        }
         val camaps = if (rootOk) findCamapsInstall() else null
         return Precheck(
             abiOk = abiOk,
             rootOk = rootOk,
             rootDetail = rootDetail,
-            mylifeInstalled = installed,
-            mylifeVersion = version,
             camapsInstalled = camaps != null,
             camapsPackage = camaps?.pkg,
             camapsVersion = camaps?.version,
-            ready = abiOk && rootOk && (installed || camaps != null)
+            ready = abiOk && rootOk && camaps != null
         )
     }
 
@@ -236,10 +202,17 @@ object KeyExtractor {
     }
 
     /** Cleans up after an interrupted run: kills Frida, stops the source app, restores Bluetooth. */
-    fun cleanupLeftovers(pkg: String, restoreBluetooth: Boolean, log: (String) -> Unit): Boolean {
+    fun cleanupLeftovers(pkg: String?, restoreBluetooth: Boolean, log: (String) -> Unit): Boolean {
         killByName("frida-inject")
-        SuShell.run("am force-stop $pkg", 10_000)
-        val gone = waitUntil(5_000) { SuShell.out("pidof $pkg", 5_000).isEmpty() }
+        var gone = true
+        if (pkg != null) {
+            SuShell.run("am force-stop $pkg", 10_000)
+            gone = waitUntil(5_000) { SuShell.out("pidof $pkg", 5_000).isEmpty() }
+            if (!gone) {
+                killByName(pkg)
+                gone = waitUntil(2_000) { SuShell.out("pidof $pkg", 5_000).isEmpty() }
+            }
+        }
         SuShell.run("rm -f ${SuShell.quote("$TMP_DIR/run.js")}", 5_000)
         var btOk = true
         if (restoreBluetooth) {
@@ -331,22 +304,18 @@ object KeyExtractor {
         return cleaned.ifBlank { "unknown" }
     }
 
-    private fun mapAgentError(raw: String, label: String): String {
+    private fun mapAgentError(raw: String): String {
         val key = raw.trim().lineSequence().firstOrNull()?.take(200) ?: "unbekannt"
         return when {
             key.startsWith("BRIDGE_NOT_READY") -> "Frida-Brücke nicht bereit."
-            key.startsWith("CONTEXT_NOT_READY") -> "$label wurde nicht rechtzeitig gestartet (Kontext nicht bereit)."
+            key.startsWith("CONTEXT_NOT_READY") -> "CamAPS FX wurde nicht rechtzeitig gestartet (Kontext nicht bereit)."
             key.startsWith("BLUETOOTH_NOT_OFF") -> "Bluetooth war beim Start der Extraktion nicht aus."
-            key.startsWith("PREFERENCES_MISSING") -> "$label-Preferences nicht gefunden."
-            key.startsWith("KEYSET_MISSING") -> "Schlüsselbund (keyset) der $label App fehlt - nicht unterstützte Version?"
-            key.startsWith("MASTER_KEY_MISSING") -> "AndroidKeyStore-Masterkey der $label App fehlt."
+            key.startsWith("PREFERENCES_MISSING") -> "CamAPS-FX-Preferences nicht gefunden."
+            key.startsWith("KEYSET_MISSING") -> "Schlüsselbund (keyset) der CamAPS-FX-App fehlt - nicht unterstützte Version?"
+            key.startsWith("MASTER_KEY_MISSING") -> "AndroidKeyStore-Masterkey der CamAPS-FX-App fehlt."
             key.startsWith("NO_SHARED_KEY") ->
                 "In CamAPS FX wurde kein sharedKey gefunden - ist die Pumpe in CamAPS FX verbunden und der Key Exchange abgeschlossen?"
-            key.startsWith("AMBIGUOUS_KEY_RECORD") ->
-                "In $label wurde kein oder mehr als ein sharedKey gefunden - ist die Pumpe in $label verbunden? (nicht unterstützte Version?)"
-            key.startsWith("AMBIGUOUS_PUMP_RECORD") ->
-                "Keine oder mehrere aktive YpsoPump in der $label-Datenbank gefunden."
-            key.startsWith("PREFERENCE_READ_FAILED_") -> "$label-Preferences konnten nicht gelesen werden ($key)."
+            key.startsWith("PREFERENCE_READ_FAILED_") -> "CamAPS-FX-Preferences konnten nicht gelesen werden ($key)."
             else -> "Extraktion fehlgeschlagen: $key"
         }
     }
@@ -383,83 +352,11 @@ object KeyExtractor {
 })();
 """
 
-    private fun buildMylifeRunJs(agent: String): String {
-        val readDef = "rpc.exports.read = (config) => new Promise((resolve, reject) => {"
-        if (!agent.contains(readDef)) {
+    private fun buildRunJs(agent: String, camapsAgent: String, config: JSONObject): String {
+        if (!agent.contains("globalThis.__fridaBridge") || !agent.contains("globalThis.__donorContext")) {
             throw ExtractionException("agent.js unerwartet (Marker fehlt).")
         }
-        val patched = agent.replace(readDef, "globalThis.__ypsoRead = (config) => new Promise((resolve, reject) => {")
-        val config = JSONObject().apply {
-            put("profile", "mylife")
-            put("package", PKG)
-            put("preferences", PREFS_NAME)
-            put("preferences_path", PREFS_REL)
-            put("alias", PREFS_NAME)
-            put("identity", "mylife-db-v1")
-            put("identity_config", JSONObject().apply {
-                put("database_path", DB_REL)
-                put("query", DB_QUERY)
-            })
-            put("encoding", "hex")
-            put("fields", JSONObject().apply {
-                put("shared_key", "sharedKey")
-                put("created_at", "sharedKeyDate")
-                put("reboot_counter", "rebootCounter")
-            })
-        }
-        return patched + "\n;\n" + wrapperJs(config.toString())
-    }
-
-    private fun buildCamapsRunJs(agent: String, camapsAgent: String, config: JSONObject): String {
-        val bridgeMarker = "var frida_java_bridge_default = runtime;"
-        val contextMarker = "donorContext = frida_java_bridge_default.retain(context);"
-        val readMarker = "rpc.exports.read = (config) => new Promise((resolve, reject) => {"
-        if (!agent.contains(bridgeMarker) || !agent.contains(contextMarker) || !agent.contains(readMarker)) {
-            throw ExtractionException("agent.js unerwartet (Marker fehlt).")
-        }
-        val patched = agent
-            .replace(bridgeMarker, "globalThis.__fridaBridge = runtime; var frida_java_bridge_default = runtime;")
-            .replace(
-                contextMarker,
-                "donorContext = frida_java_bridge_default.retain(context); " +
-                    "globalThis.__donorContext = donorContext; " +
-                    "globalThis.__fridaBridge = frida_java_bridge_default;"
-            )
-            .replace(readMarker, "globalThis.__ypsoMylifeRead = (config) => new Promise((resolve, reject) => {")
-        return patched + "\n;\n" + camapsAgent + "\n;\n" + wrapperJs(config.toString())
-    }
-
-    private fun prepareMylife(ctx: Context, log: (String) -> Unit): Prepared {
-        val pmPath = SuShell.run("pm path --user 0 $PKG")
-        if (!pmPath.output.contains("package:")) {
-            throw ExtractionException("Die mylife App ($PKG) ist auf diesem Telefon nicht installiert.")
-        }
-        var appVersion = try {
-            ctx.packageManager.getPackageInfo(PKG, 0).versionName ?: ""
-        } catch (_: Exception) {
-            ""
-        }
-        if (appVersion.isBlank()) {
-            appVersion = SuShell.out("dumpsys package $PKG | grep -m1 versionName=")
-                .substringAfter("versionName=").trim()
-        }
-        log("mylife App $appVersion gefunden (getestet: $TESTED_MYLIFE)")
-
-        val dumpsys = SuShell.out("dumpsys package $PKG", 20_000)
-        val dataDir = Regex("^\\s*dataDir=(/[A-Za-z0-9_./-]+)\\s*$", RegexOption.MULTILINE)
-            .find(dumpsys)?.groupValues?.get(1)
-            ?: throw ExtractionException("dataDir der mylife App nicht gefunden.")
-        val prefsFile = "$dataDir/$PREFS_REL"
-        val dbFile = "$dataDir/$DB_REL"
-        if (SuShell.run("test -f ${SuShell.quote(prefsFile)}").code != 0) {
-            throw ExtractionException("mylife-Preferences fehlen - die mylife App wurde auf diesem Telefon noch nicht eingerichtet.")
-        }
-        if (SuShell.run("test -f ${SuShell.quote(dbFile)}").code != 0) {
-            throw ExtractionException("mylife-Datenbank fehlt - mylife einmal öffnen und mit der Pumpe verbinden.")
-        }
-        log("mylife-Daten gefunden")
-        val runJs = buildMylifeRunJs(readAsset(ctx, "agent.js"))
-        return Prepared(Source.MYLIFE, PKG, Source.MYLIFE.label, appVersion, listOf(prefsFile), runJs)
+        return agent + "\n;\n" + camapsAgent + "\n;\n" + wrapperJs(config.toString())
     }
 
     private fun prepareCamaps(ctx: Context, log: (String) -> Unit): Prepared {
@@ -485,16 +382,15 @@ object KeyExtractor {
         }
         log("${install.prefs.size} CamAPS-Schlüsseldatei(en) gefunden")
         val config = JSONObject().apply {
-            put("profile", "camaps")
             put("package", pkg)
             put("alias", CAMAPS_ALIAS)
             put("preferences", JSONArray(install.prefs))
         }
-        val runJs = buildCamapsRunJs(readAsset(ctx, "agent.js"), readAsset(ctx, "agent-camaps.js"), config)
-        return Prepared(Source.CAMAPS, pkg, Source.CAMAPS.label, appVersion, prefsFiles, runJs)
+        val runJs = buildRunJs(readAsset(ctx, "agent.js"), readAsset(ctx, "agent-camaps.js"), config)
+        return Prepared(pkg, appVersion, prefsFiles, runJs)
     }
 
-    fun extract(ctx: Context, source: Source, log: (String) -> Unit): ExtractionResult {
+    fun extract(ctx: Context, log: (String) -> Unit): ExtractionResult {
         if (!Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
             throw ExtractionException("Dieses Gerät ist kein arm64-Gerät; frida-inject ist nur für arm64-v8a enthalten.")
         }
@@ -504,12 +400,9 @@ object KeyExtractor {
         }
         log("Root: ok")
 
-        val prepared = when (source) {
-            Source.MYLIFE -> prepareMylife(ctx, log)
-            Source.CAMAPS -> prepareCamaps(ctx, log)
-        }
+        val prepared = prepareCamaps(ctx, log)
         val data = executeInjected(ctx, prepared, log)
-        log("Schlüssel gelesen; ${prepared.label} gestoppt, Bluetooth wiederhergestellt")
+        log("Schlüssel gelesen; CamAPS FX gestoppt, Bluetooth wiederhergestellt")
         return buildSession(ctx, prepared, data, log)
     }
 
@@ -539,14 +432,14 @@ object KeyExtractor {
         }
         log("Frida-Inject $FRIDA_VERSION bereit")
 
-        // Lifecycle: stop the source app, remember its package and Bluetooth state for crash recovery.
+        // Lifecycle: stop CamAPS FX, remember its package and Bluetooth state for crash recovery.
         val statePrefs = ctx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
         SuShell.run("am force-stop ${prepared.pkg}", 10_000)
         if (!waitUntil(5_000) { SuShell.out("pidof ${prepared.pkg}", 5_000).isEmpty() }) {
-            throw ExtractionException("${prepared.label} ließ sich nicht beenden.")
+            throw ExtractionException("CamAPS FX ließ sich nicht beenden.")
         }
         val digestBefore = digestFiles(prepared.prefsFiles)
-            ?: throw ExtractionException("${prepared.label}-Preferences nicht lesbar.")
+            ?: throw ExtractionException("CamAPS-FX-Preferences nicht lesbar.")
         val wasOn = isBluetoothOn()
         statePrefs.edit()
             .putString(KEY_PENDING, if (wasOn) "1" else "0")
@@ -566,7 +459,7 @@ object KeyExtractor {
                     throw ExtractionException("Bluetooth ließ sich nicht ausschalten.")
                 }
             }
-            log("Starte ${prepared.label} unter Frida .")
+            log("Starte CamAPS FX unter Frida .")
             val cmd = "TMPDIR=${q(TMP_DIR)} HOME=${q(TMP_DIR)} ${q("$TMP_DIR/frida-inject")} -f ${prepared.pkg} -s ${q("$TMP_DIR/run.js")}"
             val p = try {
                 ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
@@ -626,7 +519,7 @@ object KeyExtractor {
             val inner = envelope.optJSONObject("payload")
                 ?: throw ExtractionException("Antwort des Extraktors unvollständig.")
             if (!inner.optBoolean("ok")) {
-                throw ExtractionException(mapAgentError(inner.optString("error", "unbekannt"), prepared.label))
+                throw ExtractionException(mapAgentError(inner.optString("error", "unbekannt")))
             }
             payload = inner.optJSONObject("data")
                 ?: throw ExtractionException("Extraktor lieferte keine Daten.")
@@ -653,13 +546,13 @@ object KeyExtractor {
             if (prefsUnchanged && btOk && gone) {
                 statePrefs.edit().remove(KEY_PENDING).remove(KEY_PENDING_PKG).commit()
             } else if (!prefsUnchanged) {
-                log("WARNUNG: ${prepared.label}-Preferences haben sich verändert.")
+                log("WARNUNG: CamAPS-FX-Preferences haben sich verändert.")
             }
         }
 
         failure?.let { throw it }
         if (!prefsUnchanged) {
-            throw ExtractionException("Die ${prepared.label}-Daten haben sich während der Extraktion verändert - Schlüssel wird verworfen.")
+            throw ExtractionException("Die CamAPS-FX-Daten haben sich während der Extraktion verändert - Schlüssel wird verworfen.")
         }
         return payload ?: throw ExtractionException("Kein Ergebnis.")
     }
@@ -690,28 +583,6 @@ object KeyExtractor {
     private fun macForSerial(serial: String): String {
         val offset = serial.toInt() - 10_000_000
         return String.format(Locale.US, "EC:2A:F0:%02X:%02X:%02X", offset ushr 16, (offset ushr 8) and 0xFF, offset and 0xFF)
-    }
-
-    private fun mylifeInput(data: JSONObject, fallbackVersion: String): SessionInput {
-        val uuid = data.optString("pump_uuid", "")
-        if (!Regex("00000000-0000-0000-0000-[a-fA-F0-9]{12}").matches(uuid)) {
-            throw ExtractionException("Pumpen-UUID in mylife ungültig oder nicht gefunden.")
-        }
-        val tail = uuid.substring(uuid.length - 12)
-        val mac = tail.chunked(2).joinToString(":") { it.uppercase(Locale.US) }
-        val serial = data.optString("pump_serial", "")
-        if ("null" == serial || !Regex("[A-Za-z0-9_-]{1,64}").matches(serial)) {
-            throw ExtractionException("Seriennummer der Pumpe ungültig.")
-        }
-        val appVersion = sanitizeSourceValue(data.optString("app_version", fallbackVersion))
-        return SessionInput(
-            serial = serial,
-            mac = mac,
-            keyHex = data.optString("shared_key", "").trim(),
-            createdRaw = data.optString("created_at", "").trim(),
-            rebootRaw = data.optString("reboot_counter", "").trim(),
-            appVersion = appVersion
-        )
     }
 
     private fun camapsInput(prepared: Prepared, data: JSONObject, log: (String) -> Unit): SessionInput {
@@ -767,11 +638,7 @@ object KeyExtractor {
     }
 
     private fun buildSession(ctx: Context, prepared: Prepared, data: JSONObject, log: (String) -> Unit): ExtractionResult {
-        val input = when (prepared.source) {
-            Source.MYLIFE -> mylifeInput(data, prepared.version)
-            Source.CAMAPS -> camapsInput(prepared, data, log)
-        }
-        val label = prepared.label
+        val input = camapsInput(prepared, data, log)
         val keyHex = input.keyHex
         if (!Regex("[0-9a-fA-F]{64}").matches(keyHex)) {
             throw ExtractionException("Ungültiger Schlüssel vom Extraktor (nicht 64 Hex-Zeichen).")
@@ -782,7 +649,7 @@ object KeyExtractor {
         }
         val createdRaw = input.createdRaw
         if (!Regex("\\d{13}").matches(createdRaw)) {
-            throw ExtractionException("sharedKeyDate fehlt oder ist ungültig - war $label schon mit der Pumpe verbunden?")
+            throw ExtractionException("sharedKeyDate fehlt oder ist ungültig - war CamAPS FX schon mit der Pumpe verbunden?")
         }
         val createdMs = createdRaw.toLong()
         val now = System.currentTimeMillis()
@@ -811,8 +678,6 @@ object KeyExtractor {
         val expiresIso = iso.format(Date(createdMs + 28L * 24 * 3600 * 1000))
         val fingerprint = sha256Hex(keyBytes).substring(0, 16)
 
-        val profile = if (prepared.source == Source.MYLIFE) "mylife-maui-v1" else "probluetooth-pstore-v1"
-        val identity = if (prepared.source == Source.MYLIFE) "mylife-db-v1" else "bt-name-serial-v1"
         val doc = JSONObject().apply {
             put("schema_version", 1)
             put("pump", JSONObject().apply {
@@ -824,17 +689,16 @@ object KeyExtractor {
             put("captured_at", capturedIso)
             put("reboot_counter", reboot ?: JSONObject.NULL)
             put("source", JSONObject().apply {
-                put("profile", profile)
+                put("profile", "probluetooth-pstore-v1")
                 put("package", prepared.pkg)
                 put("app_version", appVersion)
-                put("identity", identity)
+                put("identity", "bt-name-serial-v1")
             })
         }
         val jsonText = doc.toString(2) + "\n"
         val fileName = "ypso-session-${input.serial}-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))}.session.json"
         val uri = saveToDownloads(ctx, fileName, jsonText)
         return ExtractionResult(
-            source = prepared.source,
             serial = input.serial,
             mac = input.mac,
             createdAt = createdIso,

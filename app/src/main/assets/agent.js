@@ -1,3 +1,4 @@
+// Frida Java bridge from Baz00k/ypso-keys (Apache-2.0), trimmed to the application hook used by agent-camaps.js.
 (() => {
   var __create = Object.create;
   var __defProp = Object.defineProperty;
@@ -13570,130 +13571,17 @@ std_string_c_str (StdString * self)
   Script.bindWeak(runtime, () => {
     runtime._dispose();
   });
-  var frida_java_bridge_default = runtime;
-
-  // agent/read-preferences.js
-  var donorContext = null;
-  frida_java_bridge_default.performNow(() => {
-    frida_java_bridge_default.use("android.app.ContextImpl").getApplicationContext.implementation = function() {
+  globalThis.__fridaBridge = runtime;
+  globalThis.__donorContext = null;
+  runtime.performNow(() => {
+    runtime.use("android.app.ContextImpl").getApplicationContext.implementation = function () {
       return this;
     };
-    frida_java_bridge_default.use("android.app.Application").attach.overload("android.content.Context").implementation = function(context) {
-      donorContext = frida_java_bridge_default.retain(context);
-      frida_java_bridge_default.classFactory.loader = context.getClassLoader();
-      frida_java_bridge_default.use("java.util.concurrent.CountDownLatch").$new(1).await();
+    runtime.use("android.app.Application").attach.overload("android.content.Context").implementation = function (context) {
+      globalThis.__donorContext = runtime.retain(context);
+      runtime.classFactory.loader = context.getClassLoader();
+      runtime.use("java.util.concurrent.CountDownLatch").$new(1).await();
     };
-  });
-  rpc.exports.read = (config) => new Promise((resolve, reject) => {
-    frida_java_bridge_default.performNow(() => {
-      let stage = "context";
-      try {
-        const context = donorContext;
-        if (context === null) {
-          reject(new Error("CONTEXT_NOT_READY"));
-          return;
-        }
-        stage = "bluetooth";
-        const adapter = frida_java_bridge_default.use("android.bluetooth.BluetoothAdapter").getDefaultAdapter();
-        if (adapter !== null && adapter.getState() !== 10) {
-          reject(new Error("BLUETOOTH_NOT_OFF"));
-          return;
-        }
-        stage = "file";
-        const file = frida_java_bridge_default.use("java.io.File").$new(
-          context.getApplicationInfo().dataDir.value + "/" + config.preferences_path
-        );
-        if (!file.isFile()) {
-          reject(new Error("PREFERENCES_MISSING"));
-          return;
-        }
-        const plain = context.getSharedPreferences(config.preferences, 0);
-        for (const name of [
-          "__androidx_security_crypto_encrypted_prefs_key_keyset__",
-          "__androidx_security_crypto_encrypted_prefs_value_keyset__"
-        ]) {
-          if (!plain.contains(name)) {
-            reject(new Error("KEYSET_MISSING"));
-            return;
-          }
-        }
-        stage = "keystore";
-        const store = frida_java_bridge_default.use("java.security.KeyStore").getInstance("AndroidKeyStore");
-        store.load(null);
-        if (!store.containsAlias(config.alias)) {
-          reject(new Error("MASTER_KEY_MISSING"));
-          return;
-        }
-        stage = "classes";
-        const Prefs = frida_java_bridge_default.use("androidx.security.crypto.EncryptedSharedPreferences");
-        const keys = frida_java_bridge_default.use("androidx.security.crypto.EncryptedSharedPreferences$PrefKeyEncryptionScheme");
-        const values = frida_java_bridge_default.use("androidx.security.crypto.EncryptedSharedPreferences$PrefValueEncryptionScheme");
-        stage = "create";
-        const prefs = Prefs.create.overload(
-          "java.lang.String",
-          "java.lang.String",
-          "android.content.Context",
-          "androidx.security.crypto.EncryptedSharedPreferences$PrefKeyEncryptionScheme",
-          "androidx.security.crypto.EncryptedSharedPreferences$PrefValueEncryptionScheme"
-        ).call(
-          Prefs,
-          config.preferences,
-          config.alias,
-          context,
-          keys.valueOf("AES256_SIV"),
-          values.valueOf("AES256_GCM")
-        );
-        stage = "read";
-        const encryptedNames = plain.getAll().keySet().iterator();
-        const prefixes = [];
-        while (encryptedNames.hasNext()) {
-          const encrypted = String(encryptedNames.next());
-          if (encrypted.startsWith("__androidx_security_crypto_")) continue;
-          const name = String(frida_java_bridge_default.cast(prefs, Prefs).decryptKey(encrypted));
-          if (name.endsWith(config.fields.shared_key)) {
-            prefixes.push(name.slice(0, -config.fields.shared_key.length));
-          }
-        }
-        if (prefixes.length !== 1) {
-          reject(new Error("AMBIGUOUS_KEY_RECORD"));
-          return;
-        }
-        const result = {};
-        for (const [field, name] of Object.entries(config.fields)) {
-          const value = prefs.getString(prefixes[0] + name, null);
-          result[field] = value === null ? null : String(value);
-        }
-        const info = context.getPackageManager().getPackageInfo(config.package, 0);
-        result.app_version = String(info.versionName.value);
-        if (config.identity === "mylife-db-v1") {
-          stage = "identity";
-          const db = frida_java_bridge_default.use("android.database.sqlite.SQLiteDatabase").openDatabase(
-            context.getApplicationInfo().dataDir.value + "/" + config.identity_config.database_path,
-            null,
-            1
-          );
-          try {
-            const cursor = db.rawQuery(config.identity_config.query, null);
-            try {
-              if (cursor.getCount() !== 1) {
-                reject(new Error("AMBIGUOUS_PUMP_RECORD"));
-                return;
-              }
-              cursor.moveToFirst();
-              result.pump_serial = String(cursor.getString(0));
-              result.pump_uuid = String(cursor.getString(1));
-            } finally {
-              cursor.close();
-            }
-          } finally {
-            db.close();
-          }
-        }
-        resolve(result);
-      } catch (_) {
-        reject(new Error("PREFERENCE_READ_FAILED_" + stage));
-      }
-    });
   });
 })();
 /*! Bundled license information:

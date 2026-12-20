@@ -10,7 +10,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
@@ -31,7 +30,6 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var stateView: TextView
     private lateinit var extractButton: Button
-    private lateinit var camapsButton: Button
     private lateinit var progress: ProgressBar
     private lateinit var logView: TextView
     private lateinit var resultCard: LinearLayout
@@ -87,9 +85,9 @@ class MainActivity : Activity() {
         root.addView(title)
 
         val intro = TextView(this).apply {
-            text = "Liest den YpsoPump-Session-Schlüssel aus der mylife App oder CamAPS FX auf diesem gerooteten " +
+            text = "Liest den YpsoPump-Session-Schlüssel aus der CamAPS FX App auf diesem gerooteten " +
                 "Telefon und speichert ihn als Session-Datei für AAPS+. Die Extraktion arbeitet offline " +
-                "(keine Internet-Berechtigung); der Key Exchange in der Quell-App davor braucht Internet."
+                "(keine Internet-Berechtigung); der Key Exchange in CamAPS FX davor braucht Internet."
             textSize = 14f
             setTextColor(muted)
             setPadding(0, dp(6), 0, dp(12))
@@ -97,9 +95,9 @@ class MainActivity : Activity() {
         root.addView(intro)
 
         val warning = TextView(this).apply {
-            text = "Nur auf dem Quell-Telefon mit gültiger Verbindung zu deiner Pumpe verwenden. " +
+            text = "Nur auf dem Quell-Telefon mit gültiger CamAPS-FX-Verbindung zu deiner Pumpe verwenden. " +
                 "Während der Extraktion wird Bluetooth kurz ausgeschaltet. " +
-                "Getestet: mylife ${KeyExtractor.TESTED_MYLIFE}; CamAPS FX ${KeyExtractor.TESTED_CAMAPS} (Gerätetest ausstehend). " +
+                "Geprüfte Stände: CamAPS FX ${KeyExtractor.TESTED_CAMAPS} (Gerätetest ausstehend). " +
                 "Android 15, Frida ${KeyExtractor.FRIDA_VERSION}. " +
                 "Die Session-Datei enthält den Schlüssel im Klartext - nicht weitergeben und nach dem Import löschen."
             textSize = 13f
@@ -131,32 +129,18 @@ class MainActivity : Activity() {
         root.addView(statusCard)
 
         extractButton = Button(this).apply {
-            text = "Schlüssel aus mylife auslesen"
-            textSize = 16f
-            isAllCaps = false
-            backgroundTintList = ColorStateList.valueOf(blue)
-            setTextColor(Color.WHITE)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            setOnClickListener { startExtraction(Source.MYLIFE) }
-            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = dp(14)
-            layoutParams = lp
-        }
-        root.addView(extractButton)
-
-        camapsButton = Button(this).apply {
             text = "Schlüssel aus CamAPS FX auslesen"
             textSize = 16f
             isAllCaps = false
             backgroundTintList = ColorStateList.valueOf(blue)
             setTextColor(Color.WHITE)
             setPadding(dp(16), dp(14), dp(16), dp(14))
-            setOnClickListener { startExtraction(Source.CAMAPS) }
+            setOnClickListener { startExtraction() }
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = dp(8)
+            lp.topMargin = dp(14)
             layoutParams = lp
         }
-        root.addView(camapsButton)
+        root.addView(extractButton)
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
@@ -255,7 +239,7 @@ class MainActivity : Activity() {
             val prefs = getSharedPreferences(KeyExtractor.STATE_PREFS, MODE_PRIVATE)
             val pending = prefs.getString(KeyExtractor.KEY_PENDING, null)
             if (pending != null) {
-                val pkg = prefs.getString(KeyExtractor.KEY_PENDING_PKG, null) ?: KeyExtractor.PKG
+                val pkg = prefs.getString(KeyExtractor.KEY_PENDING_PKG, null)
                 appendLog("Unterbrochene Extraktion gefunden – räume auf …")
                 val ok = KeyExtractor.cleanupLeftovers(pkg, pending == "1") { msg -> appendLog(msg) }
                 if (ok) {
@@ -282,16 +266,7 @@ class MainActivity : Activity() {
         sb.append("Root (su): ")
         sb.append(if (pc.rootOk) "ok" else "FEHLT – ${pc.rootDetail}")
         sb.append('\n')
-        sb.append("mylife App: ")
-        if (pc.mylifeInstalled) {
-            sb.append("Version ${pc.mylifeVersion ?: "unbekannt"}")
-            if (pc.mylifeVersion != null && pc.mylifeVersion != KeyExtractor.TESTED_MYLIFE) {
-                sb.append(" (getestet: ${KeyExtractor.TESTED_MYLIFE} - andere Version ungetestet)")
-            }
-        } else {
-            sb.append("NICHT installiert")
-        }
-        sb.append("\nCamAPS FX: ")
+        sb.append("CamAPS FX: ")
         if (pc.camapsInstalled) {
             sb.append("Version ${pc.camapsVersion ?: "unbekannt"}")
             if (pc.camapsPackage != null) sb.append(" (${pc.camapsPackage})")
@@ -300,19 +275,15 @@ class MainActivity : Activity() {
         }
         statusView.text = sb.toString()
         lastPrecheck = pc
-        extractButton.isEnabled = pc.mylifeInstalled
-        camapsButton.isEnabled = pc.camapsInstalled
+        extractButton.isEnabled = pc.camapsInstalled
     }
 
     private fun setBusy(value: Boolean, state: String? = null) {
         busy = value
         if (value) {
             extractButton.isEnabled = false
-            camapsButton.isEnabled = false
         } else {
-            val pc = lastPrecheck
-            extractButton.isEnabled = pc?.mylifeInstalled == true
-            camapsButton.isEnabled = pc?.camapsInstalled == true
+            extractButton.isEnabled = lastPrecheck?.camapsInstalled == true
         }
         progress.visibility = if (value) View.VISIBLE else View.GONE
         if (state != null) stateView.text = state
@@ -328,16 +299,16 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startExtraction(source: Source) {
+    private fun startExtraction() {
         if (busy) return
         resultCard.visibility = View.GONE
         lastResult = null
         logView.text = ""
-        setBusy(true, "Extrahiere (${source.label}) …")
-        appendLog("Start (${source.label}).")
+        setBusy(true, "Extrahiere (CamAPS FX) …")
+        appendLog("Start (CamAPS FX).")
         executor.execute {
             try {
-                val res = KeyExtractor.extract(this, source) { msg -> appendLog(msg) }
+                val res = KeyExtractor.extract(this) { msg -> appendLog(msg) }
                 ui.post {
                     if (isFinishing || isDestroyed) return@post
                     lastResult = res
@@ -364,7 +335,7 @@ class MainActivity : Activity() {
             appendLine("28-Tage-Hinweis bis: ${r.expiresAt}")
             appendLine("Fingerabdruck: ${r.fingerprint}")
             appendLine("Datei: Downloads/YpsoKeys/${r.fileName}")
-            append("rebootCounter: ${r.rebootCounter ?: "–"}  ·  ${r.source.label} ${r.appVersion}")
+            append("rebootCounter: ${r.rebootCounter ?: "–"}  ·  CamAPS FX ${r.appVersion}")
         }
         resultHint.text = "Import in AAPS+: YpsoPump-Seite öffnen → Import key → Open session file → " +
             "Downloads/YpsoKeys/${r.fileName}. Danach die Datei löschen (sie enthält den Schlüssel im Klartext)."
